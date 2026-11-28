@@ -47,7 +47,7 @@ Si un clúster dice «Usuario o contraseña incorrectos», la contraseña de ese
 | `postgres_developer` | Login, Connect, Create, Usage, CRUD, Alter Default Privileges. Es dueño de las tablas | `dev1` |
 | `postgres_user` | Login, CRUD, uso de vistas y funciones. No puede crear ni borrar tablas | `usr1` |
 
-Se crearon con `sql/roles_postgres.sql`, que renombró los roles anteriores (`otzo_admin`, `otzo_crud`, `otzo_superadmin`, `otzo_usuario`) para conservar la propiedad de las tablas.
+Se crearon con un script SQL (ya ejecutado y retirado del proyecto), que renombró los roles anteriores (`otzo_admin`, `otzo_crud`, `otzo_superadmin`, `otzo_usuario`) para conservar la propiedad de las tablas.
 
 Para ponerles contraseña, en el **SQL Editor** de Neon:
 
@@ -56,7 +56,7 @@ ALTER ROLE dev1 PASSWORD 'tu-contraseña-1';
 ALTER ROLE usr1 PASSWORD 'tu-contraseña-2';
 ```
 
-La aplicación no usa estos usuarios: sigue conectándose con la conexión de `DATABASE_URL`.
+La aplicación no usa estos usuarios: sigue conectándose con la conexión de `NEON_URL_PRINCIPAL`.
 
 ### Cómo comprobar los permisos
 

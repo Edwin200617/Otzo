@@ -4,6 +4,8 @@ Cuarta revisión, 15 de noviembre de 2026. Compara cada requisito de *Proyecto_F
 
 **Resultado:** de los 62 puntos revisados, 61 se cumplen y 1 se cumple a medias. En la primera revisión eran 29, 10 y 23 sin cumplir; en la segunda, 58 y 4; en la tercera, 60 y 2.
 
+> **Cambio del 27 de noviembre de 2026: 100 bots y clústeres de 33, 33 y 34.** Ahora hay 100 bots y cada clúster atiende más usuarios: 1 a 33 → Cluster Mongo #1, 34 a 66 → #2 y 67 a 100 → #3 (`CAPACIDAD_POR_CLUSTER` en `aplicacion/configuracion.py`). El documento del proyecto pide 1-3, 4-6 y 7-9; con `CAPACIDAD_POR_CLUSTER = [3, 3, 3]` en la API y `CANTIDAD_DE_BOTS = 9` en los bots, el sistema vuelve exactamente a ese reparto. El stock ya no usa versión: se suma o resta de forma atómica, así que vender y resurtir no generan conflictos; código, nombre y precio siguen protegidos por versión (409 y hasta 3 reintentos). Prueba con los tres clústeres reales: 100 usuarios activos repartidos 33/33/34, 1,299 ciclos en 90 segundos, 0 errores, y después de sincronizar, 527 de 527 productos con el mismo stock y precio en MongoDB y en PostgreSQL. Las tablas de abajo son de la revisión del 15 de noviembre, hecha con 9 bots.
+
 **Los tres clústeres ya trabajan.** La API entra a los tres con `user1` (rol `mongo_user`) y al arrancar dice `Clusters de MongoDB conectados: 3 de 3`. El único punto a medias es `userAdmin`, que Atlas no ofrece en roles propios.
 
 ## 1. Objetivo general
@@ -30,7 +32,7 @@ Cuarta revisión, 15 de noviembre de 2026. Compara cada requisito de *Proyecto_F
 | 1 a 3 usuarios → Cluster Mongo #1 | Cumple | Con 3 bots: `C1[bot-1, bot-2, bot-3]` |
 | 4 a 6 usuarios → Cluster Mongo #2 | Cumple | Con 6 bots: `C2[bot-4, bot-5, bot-6]`, en el clúster real `cluster2.txvfhwv` |
 | 7 a 9 usuarios → Cluster Mongo #3 | Cumple | Con 9 bots: `C3[bot-7, bot-8, bot-9]`, en el clúster real `cluster3.narscuc` |
-| Detección automática de clientes activos y redirección | Cumple | `src/enrutador.js`; la API responde `X-Cluster` |
+| Detección automática de clientes activos y redirección | Cumple | `aplicacion/enrutador_clusteres.py`; la API responde `X-Cluster` |
 | Que sean clústeres de MongoDB | Cumple | Tres clústeres de Atlas, uno por proyecto |
 
 El reparto se probó con los tres clústeres reales de Atlas, encendiendo los bots de tres en tres (14 de noviembre, 15:22):
@@ -58,7 +60,7 @@ Un punto para confirmar con el profesor: la tabla del documento también se pued
 | GET /clusters | Cumple | Estado, usuarios, peticiones y documentos por clúster |
 | GET /usuarios | Cumple | Usuarios activos y el clúster de cada uno |
 | GET /metrics | Cumple | Las ocho métricas del dashboard |
-| Tecnología sugerida | Cumple | Node.js + Express |
+| Tecnología sugerida | Cumple | Python + Flask (API y ETL); los bots, en Python sin dependencias |
 
 El diagrama rotula la conexión como «HTTPS». La API usa HTTP sin cifrar, porque todo corre en la misma PC.
 
@@ -68,7 +70,7 @@ El diagrama rotula la conexión como «HTTPS». La API usa HTTP sin cifrar, porq
 |---|---|---|
 | Registrar todas las operaciones en MongoDB | Cumple | `ventas` y `operaciones`, con el cliente que las hizo |
 | Administración de concurrencia | Cumple | Versión por producto (409), stock atómico, índice único |
-| Scheduler cada 3 minutos | Cumple | `SYNC_CRON=*/3 * * * *` |
+| Scheduler cada 3 minutos | Cumple | `ETL_CRON=*/3 * * * *` |
 
 ## 5. Capa 4: servicio ETL
 
