@@ -63,8 +63,39 @@ def _contar_filas_en_neon():
     return {"total": sum(fila["filas"] for fila in filas), "tablas": filas}
 
 
+def _contar_en_una_base_de_neon(base):
+    """Ventas y operaciones de una base de Neon, en total y por cluster. None si la base no responde."""
+    if base.estado == "caida":
+        return None
+    sql = ("SELECT cluster_id AS cluster, 'ventas' AS tabla, count(*)::int AS filas FROM ventas GROUP BY cluster_id "
+           "UNION ALL SELECT cluster_id, 'operaciones', count(*)::int FROM operaciones GROUP BY cluster_id")
+    try:
+        with base.conexiones.connection() as conexion:
+            filas = conexion.execute(sql).fetchall()
+    except Exception as error:
+        if not conexion_neon.es_error_de_conexion(error):
+            raise
+        return None
+    por_cluster = {cluster.id: {"cluster": cluster.id, "ventas": 0, "operaciones": 0} for cluster in CLUSTERES}
+    for fila in filas:
+        por_cluster.setdefault(fila["cluster"], {"cluster": fila["cluster"], "ventas": 0, "operaciones": 0})[fila["tabla"]] = fila["filas"]
+    clusters = sorted(por_cluster.values(), key=lambda c: c["cluster"])
+    return {"ventas": sum(c["ventas"] for c in clusters), "operaciones": sum(c["operaciones"] for c in clusters), "clusters": clusters}
+
+
+def _contar_ventas_y_operaciones():
+    """Cuantas ventas y operaciones hay en cada cluster de MongoDB y en cada base de Neon."""
+    mongo = [{"cluster": c["cluster"], "ventas": c["ventas"], "operaciones": c["operaciones"]} for c in documentos_en_mongo.obtener()["clusters"]]
+    return {
+        "mongo": {"ventas": sum(c["ventas"] for c in mongo), "operaciones": sum(c["operaciones"] for c in mongo), "clusters": mongo},
+        "neon": [{"base": base.id, "nombre": base.nombre, "estado": base.estado, "conteo": _contar_en_una_base_de_neon(base)}
+                 for base in conexion_neon.BASES],
+    }
+
+
 documentos_en_mongo = ResultadoGuardado(2, _contar_documentos_en_mongo)
 filas_en_neon = ResultadoGuardado(2, _contar_filas_en_neon)
+ventas_y_operaciones = ResultadoGuardado(2, _contar_ventas_y_operaciones)
 pendientes_por_copiar = ResultadoGuardado(1.5, sincronizacion_etl.contar_pendientes)
 historial_reciente = ResultadoGuardado(1, sincronizacion_etl.estado_de_la_sincronizacion)
 
@@ -213,5 +244,6 @@ def metricas():
             **conexion_neon.estado_de_las_bases(),
         },
         sincronizacion={"estado": etl["estado"], "enEjecucion": etl["enCurso"], "proxima": proxima_corrida(), "cron": CRON_ETL},
+        ventasYOperaciones=ventas_y_operaciones.obtener(),
         api={**enrutador_clusteres.TOTALES_DE_PETICIONES, "uptimeSegundos": segundos_encendida()},
     )
