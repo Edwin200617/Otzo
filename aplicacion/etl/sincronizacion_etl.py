@@ -19,9 +19,12 @@ Integridad:
 
 Copia espejo: cada corrida carga lo mismo en la base principal y en la de
 respaldo. Cada base guarda su propia marca de agua por cluster, asi que si una
-estuvo caida, la siguiente corrida le copia todo lo que le falta.
+estuvo caida, la siguiente corrida le copia todo lo que le falta. Cuando la
+principal vuelve no se espera a la siguiente corrida: se pone al dia en ese
+momento (poner_al_dia_la_principal) y despues vuelve a atender las consultas.
 """
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -192,7 +195,7 @@ def sincronizar_base(base, inicio, origen):
 
 
 def sincronizar(origen="manual"):
-    """Una corrida del ETL. `origen`: "automatica" (el programador) o "manual" (el boton).
+    """Una corrida del ETL. `origen`: "automatica" (el programador), "manual" (el boton) o "recuperacion" (la principal volvio).
 
     Carga en la principal y en el respaldo a la vez. Se informa el resultado de la
     base activa; el de cada base va en "bases".
@@ -208,6 +211,9 @@ def sincronizar(origen="manual"):
     finally:
         ESTADO_DEL_ETL["enCurso"] = False
         ESTADO_DEL_ETL["corridas"] += 1
+    principal = next((r for r in por_base if r["base"] == "principal"), None)
+    if principal and principal["resultado"] == "OK":
+        conexion_neon.principal_al_dia()
     activa = conexion_neon.base_activa().id
     de_la_activa = next((r for r in por_base if r["base"] == activa), por_base[0])
     otras_con_error = [f"base {r['base']}: {r['motivo']}" for r in por_base if r is not de_la_activa and r["resultado"] != "OK"]
@@ -251,3 +257,17 @@ def estado_de_la_sincronizacion():
         "marcas": [{"cluster": cluster, "ultimaSincronizacion": fecha} for cluster, fecha in sorted(marcas.items())],
         "historial": historial,
     }
+
+
+def poner_al_dia_la_principal():
+    """La principal volvio: corre el ETL en ese momento para copiarle lo que le falta.
+
+    Si ya hay una corrida en curso se espera a que termine; si falla, se reintenta.
+    """
+    while conexion_neon.BASE_PRINCIPAL.estado == "poniendose_al_dia":
+        sincronizar("recuperacion")
+        if conexion_neon.BASE_PRINCIPAL.estado == "poniendose_al_dia":
+            time.sleep(5)
+
+
+conexion_neon.al_volver_la_principal = poner_al_dia_la_principal

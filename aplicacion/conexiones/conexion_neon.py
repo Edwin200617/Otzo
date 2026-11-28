@@ -2,9 +2,11 @@
 
 - Principal (NEON_URL_PRINCIPAL): atiende todas las consultas.
 - Respaldo (NEON_URL_RESPALDO): copia espejo. El ETL carga lo mismo en las dos
-  (cada una con su propia marca de agua, asi la que estuvo caida se pone al dia
-  sola). Las consultas usan la principal y, si se cae, pasan solas al respaldo;
-  cuando la principal vuelve, regresan a ella.
+  (cada una con su propia marca de agua).
+
+Si la principal se cae, las consultas pasan solas al respaldo. Cuando vuelve, no
+recibe consultas todavia: el ETL la pone al dia en ese momento (le copia todo lo
+que se guardo mientras estuvo caida) y, ya completa, las consultas regresan a ella.
 
 Las 9 tablas, con sus llaves, indices, vistas y funciones, ya existen en las dos
 bases: la API no crea ni modifica tablas.
@@ -39,7 +41,7 @@ class BaseNeon:
         self.nombre = nombre
         self.host = urlparse(url).hostname
         self.usuario = None
-        self.estado = "desconocido"  # "disponible" o "caida"
+        self.estado = "desconocido"  # "disponible", "caida" o "poniendose_al_dia" (solo la principal)
         self.error = None
         self.caida_desde = None
         self.revisada = False
@@ -59,6 +61,8 @@ BASE_RESPALDO = BaseNeon("respaldo", "Respaldo", URL_NEON_RESPALDO) if URL_NEON_
 BASES = [base for base in (BASE_PRINCIPAL, BASE_RESPALDO) if base]
 
 _ultimo_cambio_de_base = None  # el ultimo cambio entre principal y respaldo, para mostrarlo
+# Lo registra el ETL: pone al dia la base principal cuando vuelve.
+al_volver_la_principal = None
 
 
 def es_error_de_conexion(error):
@@ -87,18 +91,38 @@ def marcar_caida(base, error):
     base.error = str(error).strip()[:300]
 
 
+def respaldo_atiende():
+    return BASE_RESPALDO is not None and BASE_RESPALDO.estado == "disponible"
+
+
 def marcar_disponible(base):
+    """La base respondio. Si es la principal y venia de estar caida, primero se pone al dia."""
+    if base.estado == "poniendose_al_dia":
+        return
     volvio = base.estado == "caida"
-    base.estado, base.error, base.caida_desde = "disponible", None, None
+    base.error, base.caida_desde = None, None
+    if volvio and base is BASE_PRINCIPAL and respaldo_atiende() and al_volver_la_principal:
+        base.estado = "poniendose_al_dia"
+        _avisar_cambio("La base principal volvió. El respaldo sigue atendiendo mientras el ETL pone al día a la principal.")
+        threading.Thread(target=al_volver_la_principal, daemon=True).start()
+        return
+    base.estado = "disponible"
     if volvio and base is BASE_PRINCIPAL:
-        _avisar_cambio("La base principal volvió. Las consultas regresan a ella; el ETL la pone al día en la siguiente corrida.")
+        _avisar_cambio("La base principal volvió. Las consultas regresan a ella.")
     elif volvio:
         print(f"[PostgreSQL] La base {base.nombre.lower()} volvió.")
 
 
+def principal_al_dia():
+    """El ETL termino de poner al dia a la principal: las consultas regresan a ella."""
+    if BASE_PRINCIPAL.estado == "poniendose_al_dia":
+        BASE_PRINCIPAL.estado = "disponible"
+        _avisar_cambio("La base principal ya está al día. Las consultas regresan a ella.")
+
+
 def base_activa():
-    """La base que atiende las consultas: la principal mientras responda."""
-    if BASE_PRINCIPAL.estado != "caida" or not BASE_RESPALDO or BASE_RESPALDO.estado == "caida":
+    """La base que atiende las consultas: la principal mientras responda y este al dia."""
+    if BASE_PRINCIPAL.estado in ("disponible", "desconocido") or not BASE_RESPALDO or BASE_RESPALDO.estado == "caida":
         return BASE_PRINCIPAL
     return BASE_RESPALDO
 
@@ -148,6 +172,7 @@ def estado_de_las_bases():
     return {
         "activa": activa.id,
         "enRespaldo": activa is not BASE_PRINCIPAL,
+        "principalPoniendoseAlDia": BASE_PRINCIPAL.estado == "poniendose_al_dia",
         "ultimoCambio": _ultimo_cambio_de_base,
         "bases": [
             {"id": base.id, "nombre": base.nombre, "host": base.host, "usuario": base.usuario, "estado": base.estado,
