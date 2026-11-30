@@ -5,6 +5,7 @@
                                             v
                                   PostgreSQL en Neon (principal + respaldo)
 """
+import os
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -13,6 +14,8 @@ from bson import ObjectId
 from flask import Flask, g, jsonify, request
 from flask.json.provider import DefaultJSONProvider
 
+from caida import caida_neon
+from aplicacion.clusters.peticion_actual import cuerpo_json
 from aplicacion.conexiones.conexion_mongo import ClusterNoDisponible
 from aplicacion.comun.datos_fijos import CAJAS_POR_SUCURSAL, SUCURSALES
 from aplicacion.clusters.enrutador_clusteres import liberar_lugar, registrar_presencia
@@ -106,6 +109,28 @@ def crear_aplicacion():
         """Un cliente avisa que termino: libera su lugar en el cluster sin esperar a que caduque."""
         liberar_lugar((request.headers.get("X-Cliente") or "")[:100])
         return "", 204
+
+    @aplicacion.route("/api/simulacion/caida-principal", methods=["GET", "POST"])
+    def caida_de_la_principal():
+        """Apaga o enciende de verdad la base principal de Neon (ver caida/caida_neon.py).
+
+        Solo funciona con SIMULACION_CAIDA=si en el .env y solo desde esta PC o la VM.
+        POST {"apagar": true} apaga; {"apagar": false} enciende; GET dice como esta.
+        """
+        if os.getenv("SIMULACION_CAIDA") != "si":
+            return jsonify(error="La simulación de caída está desactivada. Pon SIMULACION_CAIDA=si en el .env de la API."), 403
+        if request.remote_addr not in ("127.0.0.1", "::1", "10.0.2.2"):
+            return jsonify(error="La simulación solo se puede usar desde esta PC o desde la máquina virtual."), 403
+        try:
+            if request.method == "GET":
+                return jsonify(caida_neon.estado_principal())
+            apagar = cuerpo_json().get("apagar")
+            if apagar not in (True, False):
+                return jsonify(error="Falta el campo apagar (true o false)."), 400
+            mensaje = caida_neon.apagar_principal() if apagar else caida_neon.encender_principal()
+            return jsonify(mensaje=mensaje)
+        except caida_neon.ErrorDeNeon as error:
+            return jsonify(error=str(error)), 502
 
     @aplicacion.post("/api/sync")
     def sincronizar_ahora():
